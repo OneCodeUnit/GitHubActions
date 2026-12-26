@@ -1,7 +1,5 @@
 name: Sync latest workflow tag
 on:
-  push:
-    branches: [codex/latest-workflows]
   release:
     types: [published, edited, released, unpublished, deleted]
   workflow_dispatch:
@@ -45,8 +43,6 @@ jobs:
 
           current=$(gh api "$repo/git/matching-refs/tags/latest" --jq '.[] | select(.ref == "refs/tags/latest") | .object.sha')
           test "$(latest_release)" = "$tag"
-          test "$sha" = "2eaa9a01d730993677c40a74293683279e2fcd05"
-          test -z "$current"
           if [[ -z "$current" ]]; then
             gh api --method POST "$repo/git/refs" -f ref=refs/tags/latest -f sha="$sha" --silent
           elif [[ "$current" != "$sha" ]]; then
