@@ -13,5 +13,6 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="4.*" PrivateAssets="all" />
     <PackageReference Include="YamlDotNet" Version="*" />
     <None Include="../../.github/workflows/docker-publish.yml" Link="docker-publish.yml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../.github/workflows/sync-latest.yml" Link="sync-latest.yml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
