@@ -1,0 +1,58 @@
+name: .NET desktop
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      project:
+        type: string
+        required: true
+      package:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    uses: ./.github/workflows/dotnet-test.yml
+    with:
+      target: ${{ inputs.target }}
+      os: ${{ matrix.os }}
+  package:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PROJECT: ${{ inputs.project }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Publish Windows x64
+        run: |
+          dotnet publish $env:PROJECT -c Release -r win-x64 --self-contained -o artifacts/win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item LICENSE artifacts/win-x64/
+      - name: Check package and run Playwright
+        run: ./.github/scripts/verify-package.ps1
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: browser-diagnostics
+          path: TestResults/
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.package }}
+          path: artifacts/win-x64/
+          if-no-files-found: error
+          retention-days: 14
