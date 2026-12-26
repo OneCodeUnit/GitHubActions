@@ -1,0 +1,71 @@
+name: Publish verified image
+on:
+  workflow_call:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: ghcr-publish
+      queue: max
+    steps:
+      - name: Validate SemVer and registry path
+        shell: bash
+        run: |
+          number='(0|[1-9][0-9]*)'
+          id='(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)'
+          pattern="^v$number[.]$number[.]$number(-$id([.]$id)*)?$"
+          version=${GITHUB_REF_NAME#v}
+          [[ "$GITHUB_REF_NAME" =~ $pattern && ${#version} -le 128 ]] || { echo "::error::Expected vX.Y.Z or vX.Y.Z-prerelease"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v8
+        with:
+          name: verified-image
+          path: ${{ runner.temp }}
+      - name: Verify revision
+        run: |
+          docker load -i "$RUNNER_TEMP/image.tar.gz"
+          test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' application:ci)" = "$GITHUB_SHA"
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish version and revision without replacing different content
+        shell: bash
+        run: |
+          set -euo pipefail
+          auth=${DOCKER_CONFIG:-$HOME/.docker}/config.json
+          local_id=$(docker image inspect -f '{{.Id}}' application:ci)
+          pending=()
+          for tag in "$VERSION" "sha-$GITHUB_SHA"; do
+            if data=$(skopeo inspect --authfile "$auth" --raw "docker://$IMAGE:$tag" 2>"$RUNNER_TEMP/registry.err"); then
+              [[ $(jq -r '.config.digest' <<< "$data") == "$local_id" ]] || { echo "::error::Different image exists at $tag"; exit 1; }
+            elif grep -Eiq 'manifest unknown|name unknown|manifest_unknown|name_unknown' "$RUNNER_TEMP/registry.err"; then
+              pending+=("$tag")
+            else
+              cat "$RUNNER_TEMP/registry.err" >&2
+              exit 1
+            fi
+          done
+          for tag in "${pending[@]}"; do
+            docker tag application:ci "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
+      - name: Promote highest stable version
+        if: ${{ !contains(env.VERSION, '-') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tags=$(skopeo list-tags --retry-times 3 --authfile "${DOCKER_CONFIG:-$HOME/.docker}/config.json" "docker://$IMAGE" | jq -r '.Tags[]')
+          grep -Fxq "$VERSION" <<< "$tags"
+          highest=$(grep -E '^(0|[1-9][0-9]*)([.](0|[1-9][0-9]*)){2}$' <<< "$tags" | LC_ALL=C sort -V | tail -1)
+          if [[ "$highest" == "$VERSION" ]]; then
+            docker tag application:ci "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          fi

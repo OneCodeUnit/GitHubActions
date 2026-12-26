@@ -1,0 +1,30 @@
+name: .NET web
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+      project:
+        required: true
+        type: string
+      strict:
+        type: boolean
+        default: false
+      postgres:
+        type: boolean
+        default: false
+      node:
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  verify:
+    uses: ./.github/workflows/docker-verify.yml
+    with:
+      target: ${{ inputs.target }}
+      project: ${{ inputs.project }}
+      strict: ${{ inputs.strict }}
+      postgres: ${{ inputs.postgres }}
+      node: ${{ inputs.node }}

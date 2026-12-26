@@ -1,0 +1,40 @@
+name: .NET verification
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+      os:
+        type: string
+        default: ubuntu-latest
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ inputs.target }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Restore dependencies
+        run: dotnet restore "$TARGET" --force-evaluate --no-http-cache
+      - name: Build
+        run: dotnet build "$TARGET" -c Release --no-restore -p:ContinuousIntegrationBuild=true
+      - name: Test
+        run: dotnet test "$TARGET" -c Release --no-build --logger trx --results-directory TestResults --collect 'Code Coverage;Format=cobertura'
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: tests-${{ runner.os }}
+          path: TestResults/
+          retention-days: 7

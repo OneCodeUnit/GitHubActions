@@ -1,0 +1,139 @@
+name: Verify Linux image
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      project:
+        type: string
+        required: true
+      postgres:
+        type: boolean
+        default: false
+      node:
+        type: boolean
+        default: false
+      strict:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: ${{ inputs.postgres && 'postgres:18' || '' }}
+        env:
+          POSTGRES_PASSWORD: ci-local
+          POSTGRES_DB: todowizard_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d todowizard_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TARGET: ${{ inputs.target }}
+      PROJECT: ${{ inputs.project }}
+      STRICT: ${{ inputs.strict }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v7
+        if: inputs.node
+        with:
+          node-version: lts/*
+      - name: Configure isolated PostgreSQL
+        if: inputs.postgres
+        env:
+          PORT: ${{ job.services.postgres.ports[5432] }}
+          CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          echo "TDW_TEST_POSTGRES=Host=127.0.0.1;Port=$PORT;Database=todowizard_test;Username=postgres;Password=ci-local" >> "$GITHUB_ENV"
+          echo "TDW_TEST_PG_CONTAINER=$CONTAINER" >> "$GITHUB_ENV"
+      - name: Resolve current dependencies
+        run: dotnet restore "$TARGET" --force-evaluate --no-http-cache -p:Configuration=Release -p:ContinuousIntegrationBuild=true
+      - name: Build
+        run: |
+          flags=()
+          if [[ "$STRICT" == true ]]; then flags+=(--warnaserror); fi
+          dotnet build "$TARGET" -c Release --no-restore -p:ContinuousIntegrationBuild=true "${flags[@]}"
+      - name: Run .NET tests with coverage
+        id: tests
+        run: |
+          flags=()
+          if [[ -n "${TDW_TEST_POSTGRES:-}" ]]; then flags+=(--filter 'TestCategory!=Browser'); fi
+          dotnet test "$TARGET" -c Release --no-build "${flags[@]}" --logger trx \
+            --collect 'Code Coverage;Format=cobertura' --results-directory TestResults/review
+          find TestResults/review -name '*.cobertura.xml' -print -quit | grep -q .
+      - name: Run client unit tests
+        if: hashFiles('tests/client/*.test.cjs') != ''
+        run: node --test tests/client/*.test.cjs
+      - name: Publish from restored assets
+        run: |
+          dotnet publish "$PROJECT" -c Release --no-restore -p:ContinuousIntegrationBuild=true -o .ci-publish
+          if [[ -f .github/scripts/prepare-image.sh ]]; then bash .github/scripts/prepare-image.sh; fi
+      - uses: docker/setup-buildx-action@v4
+      - name: Build runtime image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          pull: true
+          load: true
+          push: false
+          build-args: APP_SOURCE=ci
+          tags: application:ci
+          cache-from: type=gha,scope=linux-amd64
+          cache-to: type=gha,scope=linux-amd64,mode=max
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Smoke and browser tests
+        run: bash -euo pipefail .github/scripts/verify-image.sh
+      - name: Scan image for fixable high and critical vulnerabilities
+        uses: aquasecurity/trivy-action@v0.36.0
+        id: scan
+        with:
+          image-ref: application:ci
+          scanners: vuln
+          format: json
+          output: TestResults/review/trivy.json
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Record diagnostics
+        if: ${{ !cancelled() }}
+        env:
+          TESTS: ${{ steps.tests.outcome }}
+          SCAN: ${{ steps.scan.outcome }}
+        run: |
+          mkdir -p TestResults/review
+          printf '%s\n' "$TESTS" "$SCAN" > TestResults/review/status.txt
+          if [[ -f TestResults/review/trivy.json ]]; then
+            jq -r '.Results[]? | .Vulnerabilities[]? | [.Severity,.VulnerabilityID,.PkgName,.FixedVersion] | @tsv' TestResults/review/trivy.json
+          fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: diagnostics
+          path: TestResults/
+          retention-days: 7
+      - name: Export verified image for release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: docker save application:ci | gzip -1 > "$RUNNER_TEMP/image.tar.gz"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: verified-image
+          path: ${{ runner.temp }}/image.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

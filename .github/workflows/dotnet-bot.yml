@@ -1,0 +1,22 @@
+name: .NET bot
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+      project:
+        required: true
+        type: string
+      strict:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    uses: ./.github/workflows/docker-verify.yml
+    with:
+      target: ${{ inputs.target }}
+      project: ${{ inputs.project }}
+      strict: ${{ inputs.strict }}
