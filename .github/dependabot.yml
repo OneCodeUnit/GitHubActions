@@ -4,3 +4,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+
+  - package-ecosystem: nuget
+    directory: /tests/Workflows.Tests
+    schedule:
+      interval: monthly
