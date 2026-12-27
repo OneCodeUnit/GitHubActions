@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   contract:
+    name: CI
     uses: ./.github/workflows/dotnet-test.yml
     with:
       target: tests/Workflows.Tests/Workflows.Tests.csproj

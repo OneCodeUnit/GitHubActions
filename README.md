@@ -1,6 +1,6 @@
 # GitHub Actions
 
-Подключайте общие проверки .NET через тег `@latest`. Например, `uses: OneCodeUnit/GitHubActions/.github/workflows/dotnet-web.yml@latest`.
+Подключайте общие проверки .NET через тег `@latest`. Например, `uses: OneCodeUnit/GitHubActions/.github/workflows/docker-verify.yml@latest`.
 
 ## Выпуск общих workflow
 
@@ -13,11 +13,16 @@
 
 ## Контракт
 
-- dotnet-bot.yml и dotnet-web.yml принимают target (решение), project (публикуемый проект) и strict (предупреждения как ошибки). У веб-профиля доступны node и postgres. Используется global.json вызывающего проекта.
+- Вызывайте docker-verify.yml напрямую для ботов и веб-приложений. Укажите target (решение) и project (публикуемый проект). По умолчанию strict, node и postgres выключены. Для браузерных тестов на Node.js задайте `node: true`. SDK определяет global.json вызывающего проекта.
+- dotnet-bot.yml и dotnet-web.yml оставлены для старых вызовов. Новым проектам они не нужны.
 - docker-verify.yml восстанавливает актуальные версии NuGet один раз за запуск, проверяет Release и передаёт результат dotnet publish --no-restore в .ci-publish. Dockerfile принимает APP_SOURCE=ci для копирования готовых файлов. Обычная локальная сборка из исходников остаётся доступна.
 - Скрипт .github/scripts/prepare-image.sh опционально дополняет публикацию. Обязательный .github/scripts/verify-image.sh проверяет application:ci, запускает браузеры для веб-приложения и возвращает ненулевой код при ошибке. Логи и TRX помещайте в TestResults. Не записывайте туда секреты.
 - dotnet-desktop.yml принимает target, project и package. Проверяет решение на трёх ОС. На Windows вызывает .github/scripts/verify-package.ps1 для artifacts/win-x64.
 - docker-publish.yml подключается отдельным job с needs: verify, contents: read и packages: write. Только push тега vX.Y.Z или vX.Y.Z-prerelease публикует проверенный образ. Версия и полный sha защищены от замены. Повторная сборка с изменившимися пакетами требует нового номера. latest соответствует максимальной стабильной версии GHCR. Восстановление старых версий не предусмотрено.
+
+## Названия проверок
+
+В вызывающем задании задайте `name: CI`. GitHub добавит к нему имя задания из общего workflow, например `CI / Build and test` или `CI / Test (Windows)`. Идентификаторы заданий для needs сохраняются. Если правила защиты ветки требуют старые названия проверок, обновите их после перехода.
 
 ## Проверка изменений
 
