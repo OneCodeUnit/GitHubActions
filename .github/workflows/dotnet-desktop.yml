@@ -15,15 +15,42 @@ permissions:
   contents: read
 jobs:
   test:
+    name: Test (${{ matrix.platform }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    uses: ./.github/workflows/dotnet-test.yml
-    with:
-      target: ${{ inputs.target }}
-      os: ${{ matrix.os }}
+        include:
+          - { os: ubuntu-latest, platform: Linux }
+          - { os: windows-latest, platform: Windows }
+          - { os: macos-latest, platform: macOS }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ inputs.target }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Restore dependencies
+        run: dotnet restore "$TARGET" --force-evaluate --no-http-cache
+      - name: Build
+        run: dotnet build "$TARGET" -c Release --no-restore -p:ContinuousIntegrationBuild=true
+      - name: Test
+        run: dotnet test "$TARGET" -c Release --no-build --logger trx --results-directory TestResults --collect 'Code Coverage;Format=cobertura'
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: tests-${{ runner.os }}
+          path: TestResults/
+          retention-days: 7
   package:
+    name: Package Windows x64
     needs: test
     runs-on: windows-latest
     timeout-minutes: 45
